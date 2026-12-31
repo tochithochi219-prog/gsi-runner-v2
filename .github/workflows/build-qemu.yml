@@ -15,9 +15,12 @@ jobs:
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y \
-            ninja-build pkg-config python3-pip python3-venv \
+            meson ninja-build pkg-config python3-pip python3-venv \
             unzip curl cmake gettext bison flex \
             file patchelf
+          command -v meson >/dev/null 2>&1 || pip3 install --break-system-packages meson
+          meson --version
+          ninja --version
 
       - name: Setup Android NDK r26d
         run: |
@@ -75,38 +78,44 @@ jobs:
           EOF
 
           # 1. zlib
-          fetch zlib.tar.gz \
-            https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.gz \
-            https://zlib.net/fossils/zlib-1.3.1.tar.gz \
-            https://zlib.net/zlib-1.3.1.tar.gz
-          tar -xf zlib.tar.gz && cd zlib-1.3.1
-          CC="$TOOLCHAIN/aarch64-linux-android26-clang" CFLAGS="-fPIC" \
-            ./configure --prefix="$PREFIX" --static
-          make -j"$(nproc)" && make install
-          cd /tmp/deps-src
+          if [ ! -f "$PREFIX/lib/libz.a" ]; then
+            fetch zlib.tar.gz \
+              https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.gz \
+              https://zlib.net/fossils/zlib-1.3.1.tar.gz \
+              https://zlib.net/zlib-1.3.1.tar.gz
+            tar -xf zlib.tar.gz && cd zlib-1.3.1
+            CC="$TOOLCHAIN/aarch64-linux-android26-clang" CFLAGS="-fPIC" \
+              ./configure --prefix="$PREFIX" --static
+            make -j"$(nproc)" && make install
+            cd /tmp/deps-src
+          fi
 
           # 2. libffi
-          fetch libffi.tar.gz \
-            https://github.com/libffi/libffi/releases/download/v3.4.6/libffi-3.4.6.tar.gz
-          tar -xf libffi.tar.gz && cd libffi-3.4.6
-          ./configure --host=aarch64-linux-android --prefix="$PREFIX" \
-            CC="$TOOLCHAIN/aarch64-linux-android26-clang" \
-            AR="$TOOLCHAIN/llvm-ar" RANLIB="$TOOLCHAIN/llvm-ranlib" \
-            --enable-static --disable-shared
-          make -j"$(nproc)" && make install
-          cd /tmp/deps-src
+          if [ ! -f "$PREFIX/lib/libffi.a" ]; then
+            fetch libffi.tar.gz \
+              https://github.com/libffi/libffi/releases/download/v3.4.6/libffi-3.4.6.tar.gz
+            tar -xf libffi.tar.gz && cd libffi-3.4.6
+            ./configure --host=aarch64-linux-android --prefix="$PREFIX" \
+              CC="$TOOLCHAIN/aarch64-linux-android26-clang" \
+              AR="$TOOLCHAIN/llvm-ar" RANLIB="$TOOLCHAIN/llvm-ranlib" \
+              --enable-static --disable-shared
+            make -j"$(nproc)" && make install
+            cd /tmp/deps-src
+          fi
 
           # 3. pcre2
-          fetch pcre2.tar.gz \
-            https://github.com/PCRE2Project/pcre2/releases/download/pcre2-10.44/pcre2-10.44.tar.gz \
-            https://github.com/PCRE2Project/pcre2/releases/download/pcre2-10.43/pcre2-10.43.tar.gz
-          tar -xf pcre2.tar.gz && cd pcre2-*
-          ./configure --host=aarch64-linux-android --prefix="$PREFIX" \
-            CC="$TOOLCHAIN/aarch64-linux-android26-clang" \
-            AR="$TOOLCHAIN/llvm-ar" RANLIB="$TOOLCHAIN/llvm-ranlib" \
-            --enable-static --disable-shared --disable-jit
-          make -j"$(nproc)" && make install
-          cd /tmp/deps-src
+          if [ ! -f "$PREFIX/lib/libpcre2-8.a" ]; then
+            fetch pcre2.tar.gz \
+              https://github.com/PCRE2Project/pcre2/releases/download/pcre2-10.44/pcre2-10.44.tar.gz \
+              https://github.com/PCRE2Project/pcre2/releases/download/pcre2-10.43/pcre2-10.43.tar.gz
+            tar -xf pcre2.tar.gz && cd pcre2-*
+            ./configure --host=aarch64-linux-android --prefix="$PREFIX" \
+              CC="$TOOLCHAIN/aarch64-linux-android26-clang" \
+              AR="$TOOLCHAIN/llvm-ar" RANLIB="$TOOLCHAIN/llvm-ranlib" \
+              --enable-static --disable-shared --disable-jit
+            make -j"$(nproc)" && make install
+            cd /tmp/deps-src
+          fi
 
           # 4. glib (meson cross)
           fetch glib.tar.xz \
