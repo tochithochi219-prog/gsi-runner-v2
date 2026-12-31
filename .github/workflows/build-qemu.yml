@@ -155,6 +155,7 @@ jobs:
             --disable-vhost-vdpa \
             --disable-vhost-net \
             --disable-vhost-kernel \
+            --disable-virtfs \
             --disable-werror \
             --enable-tcg > /tmp/qemu-configure.out 2>&1
           RC=$?
