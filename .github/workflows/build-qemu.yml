@@ -198,31 +198,46 @@ jobs:
         run: |
           set -euo pipefail
           TOOLCHAIN="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          SYSROOT="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/sysroot"
           PREFIX="/tmp/android-prefix"
 
-          export CC="$TOOLCHAIN/aarch64-linux-android26-clang"
-          export CXX="$TOOLCHAIN/aarch64-linux-android26-clang++"
-          export AR="$TOOLCHAIN/llvm-ar"
-          export RANLIB="$TOOLCHAIN/llvm-ranlib"
-          export STRIP="$TOOLCHAIN/llvm-strip"
           export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig"
           export PKG_CONFIG_LIBDIR="$PREFIX/lib/pkgconfig"
 
-          sudo tee /usr/local/bin/aarch64-linux-android26-pkg-config >/dev/null <<EOF
-          #!/usr/bin/env bash
-          PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig" PKG_CONFIG_LIBDIR="$PREFIX/lib/pkgconfig" exec pkg-config "\$@"
+          cat > /tmp/qemu-android-cross.ini <<EOF
+          [binaries]
+          c = '$TOOLCHAIN/aarch64-linux-android26-clang'
+          cpp = '$TOOLCHAIN/aarch64-linux-android26-clang++'
+          ar = '$TOOLCHAIN/llvm-ar'
+          strip = '$TOOLCHAIN/llvm-strip'
+          pkgconfig = 'pkg-config'
+
+          [built-in options]
+          c_args = ['-I$PREFIX/include', '-fPIC']
+          cpp_args = ['-I$PREFIX/include', '-fPIC']
+          c_link_args = ['-L$PREFIX/lib', '-liconv', '-lm', '-llog']
+          cpp_link_args = ['-L$PREFIX/lib', '-liconv', '-lm', '-llog']
+
+          [properties]
+          needs_exe_wrapper = true
+          sys_root = '$SYSROOT'
+
+          [host_machine]
+          system = 'android'
+          cpu_family = 'aarch64'
+          cpu = 'armv8-a'
+          endian = 'little'
           EOF
-          sudo chmod +x /usr/local/bin/aarch64-linux-android26-pkg-config
 
           rm -rf /tmp/qemu /tmp/qemu-build
           git clone --depth 1 --branch v9.1.0 https://gitlab.com/qemu-project/qemu.git /tmp/qemu
           mkdir -p /tmp/qemu-build && cd /tmp/qemu-build
 
           set +e
-          PKG_CONFIG=/usr/local/bin/aarch64-linux-android26-pkg-config \
           /tmp/qemu/configure \
             --target-list=aarch64-softmmu \
             --cross-prefix=aarch64-linux-android26- \
+            --cross-file=/tmp/qemu-android-cross.ini \
             --extra-cflags="-I$PREFIX/include -fPIC" \
             --extra-ldflags="-L$PREFIX/lib -liconv -lm -llog" \
             --disable-docs \
@@ -238,14 +253,15 @@ jobs:
             --disable-libusb \
             --disable-brlapi \
             --disable-werror \
-            --enable-tcg 2>&1 | tee /tmp/qemu-configure.out | tail -n 100
-          RC=${PIPESTATUS[0]}
+            --enable-tcg > /tmp/qemu-configure.out 2>&1
+          RC=$?
           set -e
 
           if [ $RC -ne 0 ]; then
             echo "=== CONFIGURE FAILED ($RC) ==="
+            tail -n 60 /tmp/qemu-configure.out || true
             if [ -f /tmp/qemu-build/meson-logs/meson-log.txt ]; then
-              tail -n 80 /tmp/qemu-build/meson-logs/meson-log.txt || true
+              grep -nE "ERROR:|Did not find|Dependency .* found: NO|Pkg-config" /tmp/qemu-build/meson-logs/meson-log.txt | tail -n 40 || true
             fi
             exit $RC
           fi
