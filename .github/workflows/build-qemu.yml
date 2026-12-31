@@ -131,17 +131,6 @@ jobs:
 
           rm -rf /tmp/qemu /tmp/qemu-build
           git clone --depth 1 --branch v9.1.0 https://gitlab.com/qemu-project/qemu.git /tmp/qemu
-
-          python3 - <<'EOF'
-          from pathlib import Path
-          p = Path("/tmp/qemu/subprojects/libvhost-user/standard-headers/linux/virtio_ring.h")
-          if p.exists():
-              txt = p.read_text()
-              guard = "#ifndef __ANDROID_API__\n"
-              if guard not in txt:
-                  p.write_text("#ifndef __ANDROID_API__\n" + txt + "\n#endif\n")
-          EOF
-
           mkdir -p /tmp/qemu-build && cd /tmp/qemu-build
 
           set +e
@@ -162,6 +151,10 @@ jobs:
             --disable-curses \
             --disable-libusb \
             --disable-brlapi \
+            --disable-vhost-user \
+            --disable-vhost-vdpa \
+            --disable-vhost-net \
+            --disable-vhost-kernel \
             --disable-werror \
             --enable-tcg > /tmp/qemu-configure.out 2>&1
           RC=$?
