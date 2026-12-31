@@ -29,22 +29,18 @@ jobs:
           unzip -q /tmp/ndk.zip -d /tmp/ndk
           echo "ANDROID_NDK_ROOT=/tmp/ndk/android-ndk-r26d" >> "$GITHUB_ENV"
 
-      - name: Cross-build deps (zlib, libffi, pcre2, glib, pixman)
+      - name: Cross-build zlib, libffi, pcre2
         run: |
           set -euo pipefail
-          trap 'echo "=== FAILED AT LINE $LINENO: $BASH_COMMAND ==="' ERR
-
           TOOLCHAIN="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin"
           PREFIX="/tmp/android-prefix"
-          mkdir -p "$PREFIX" /tmp/deps-src /tmp/empty && cd /tmp/deps-src
+          mkdir -p "$PREFIX" /tmp/deps-src && cd /tmp/deps-src
 
           export CC="$TOOLCHAIN/aarch64-linux-android26-clang"
           export CXX="$TOOLCHAIN/aarch64-linux-android26-clang++"
           export AR="$TOOLCHAIN/llvm-ar"
           export RANLIB="$TOOLCHAIN/llvm-ranlib"
           export STRIP="$TOOLCHAIN/llvm-strip"
-          export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig"
-          export PKG_CONFIG_LIBDIR="$PREFIX/lib/pkgconfig"
 
           fetch() {
             local out="$1"; shift
@@ -52,15 +48,52 @@ jobs:
               echo "[FETCH] $out <- $url"
               if curl -fSL --retry 3 --retry-delay 2 -o "$out" "$url"; then
                 if file "$out" | grep -qiE 'archive|compressed|tar|xz|gzip|bzip2'; then
-                  echo "[OK] $out ($(stat -c%s "$out") bytes)"
                   return 0
                 fi
                 rm -f "$out"
               fi
             done
-            echo "[FAIL] $out"
             return 1
           }
+
+          fetch zlib.tar.gz \
+            https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.gz \
+            https://zlib.net/fossils/zlib-1.3.1.tar.gz
+          rm -rf zlib-1.3.1 && tar -xf zlib.tar.gz && cd zlib-1.3.1
+          CFLAGS="-fPIC" ./configure --prefix="$PREFIX" --static
+          make -j"$(nproc)" && make install
+          cd /tmp/deps-src
+
+          fetch libffi.tar.gz \
+            https://github.com/libffi/libffi/releases/download/v3.4.6/libffi-3.4.6.tar.gz
+          rm -rf libffi-3.4.6 && tar -xf libffi.tar.gz && cd libffi-3.4.6
+          CFLAGS="-fPIC" ./configure --host=aarch64-linux-android --prefix="$PREFIX" \
+            --enable-static --disable-shared --disable-docs
+          make -j"$(nproc)" && make install
+          cd /tmp/deps-src
+
+          fetch pcre2.tar.gz \
+            https://github.com/PCRE2Project/pcre2/releases/download/pcre2-10.44/pcre2-10.44.tar.gz \
+            https://github.com/PCRE2Project/pcre2/releases/download/pcre2-10.43/pcre2-10.43.tar.gz
+          rm -rf pcre2-* && tar -xf pcre2.tar.gz && cd pcre2-*
+          CFLAGS="-fPIC" ./configure --host=aarch64-linux-android --prefix="$PREFIX" \
+            --enable-static --disable-shared --disable-jit
+          make -j"$(nproc)" && make install
+
+      - name: Cross-build glib
+        run: |
+          set -euo pipefail
+          TOOLCHAIN="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          SYSROOT="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/sysroot"
+          PREFIX="/tmp/android-prefix"
+          mkdir -p /tmp/deps-src /tmp/empty && cd /tmp/deps-src
+
+          export CC="$TOOLCHAIN/aarch64-linux-android26-clang"
+          export CXX="$TOOLCHAIN/aarch64-linux-android26-clang++"
+          export AR="$TOOLCHAIN/llvm-ar"
+          export STRIP="$TOOLCHAIN/llvm-strip"
+          export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig"
+          export PKG_CONFIG_LIBDIR="$PREFIX/lib/pkgconfig"
 
           cat > /tmp/android-cross.ini <<EOF
           [binaries]
@@ -78,6 +111,7 @@ jobs:
 
           [properties]
           needs_exe_wrapper = true
+          sys_root = '$SYSROOT'
 
           [host_machine]
           system = 'android'
@@ -86,62 +120,66 @@ jobs:
           endian = 'little'
           EOF
 
-          # 1. zlib
-          echo "[STAGE] zlib"
-          fetch zlib.tar.gz \
-            https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.gz \
-            https://zlib.net/fossils/zlib-1.3.1.tar.gz
-          rm -rf zlib-1.3.1 && tar -xf zlib.tar.gz && cd zlib-1.3.1
-          CFLAGS="-fPIC" ./configure --prefix="$PREFIX" --static
-          make -j"$(nproc)" && make install
-          cd /tmp/deps-src
-
-          # 2. libffi
-          echo "[STAGE] libffi"
-          fetch libffi.tar.gz \
-            https://github.com/libffi/libffi/releases/download/v3.4.6/libffi-3.4.6.tar.gz
-          rm -rf libffi-3.4.6 && tar -xf libffi.tar.gz && cd libffi-3.4.6
-          CFLAGS="-fPIC" ./configure --host=aarch64-linux-android --prefix="$PREFIX" \
-            --enable-static --disable-shared --disable-docs
-          make -j"$(nproc)" && make install
-          cd /tmp/deps-src
-
-          # 3. pcre2
-          echo "[STAGE] pcre2"
-          fetch pcre2.tar.gz \
-            https://github.com/PCRE2Project/pcre2/releases/download/pcre2-10.44/pcre2-10.44.tar.gz \
-            https://github.com/PCRE2Project/pcre2/releases/download/pcre2-10.43/pcre2-10.43.tar.gz
-          rm -rf pcre2-* && tar -xf pcre2.tar.gz && cd pcre2-*
-          CFLAGS="-fPIC" ./configure --host=aarch64-linux-android --prefix="$PREFIX" \
-            --enable-static --disable-shared --disable-jit
-          make -j"$(nproc)" && make install
-          cd /tmp/deps-src
-
-          # 4. glib
-          echo "[STAGE] glib"
-          fetch glib.tar.xz \
-            https://download.gnome.org/sources/glib/2.82/glib-2.82.2.tar.xz \
-            https://download.gnome.org/sources/glib/2.80/glib-2.80.4.tar.xz
+          curl -fSL --retry 3 -o glib.tar.xz https://download.gnome.org/sources/glib/2.82/glib-2.82.2.tar.xz
           rm -rf glib-* && tar -xf glib.tar.xz && cd glib-*
+
+          set +e
           meson setup _build --cross-file=/tmp/android-cross.ini \
             --prefix="$PREFIX" --default-library=static \
             -Dtests=false -Dnls=disabled -Dlibmount=disabled \
             -Dselinux=disabled -Dxattr=false -Dintrospection=disabled \
-            -Dgio_module_dir=/tmp/empty
-          ninja -C _build -j"$(nproc)" && ninja -C _build install
+            -Dgio_module_dir=/tmp/empty > /tmp/glib-setup.log 2>&1
+          RC=$?
+          if [ $RC -ne 0 ]; then
+            echo "=== GLIB SETUP FAILED ($RC) ==="
+            grep -nE "ERROR:|error:|meson\.build:|Caused by" /tmp/glib-setup.log || tail -n 50 /tmp/glib-setup.log
+            exit $RC
+          fi
+
+          ninja -C _build -j"$(nproc)" > /tmp/glib-ninja.log 2>&1
+          RC=$?
+          if [ $RC -ne 0 ]; then
+            echo "=== GLIB NINJA FAILED ($RC) ==="
+            grep -nE "FAILED:|error:|undefined symbol|ld\.lld:" /tmp/glib-ninja.log | tail -n 60 || tail -n 60 /tmp/glib-ninja.log
+            exit $RC
+          fi
+          set -e
+
+          ninja -C _build install
+
+      - name: Cross-build pixman
+        run: |
+          set -euo pipefail
+          PREFIX="/tmp/android-prefix"
           cd /tmp/deps-src
 
-          # 5. pixman
-          echo "[STAGE] pixman"
-          fetch pixman.tar.gz \
-            https://cairographics.org/releases/pixman-0.43.4.tar.gz \
-            https://gitlab.freedesktop.org/pixman/pixman/-/archive/pixman-0.43.4/pixman-pixman-0.43.4.tar.gz
+          export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig"
+          export PKG_CONFIG_LIBDIR="$PREFIX/lib/pkgconfig"
+
+          curl -fSL --retry 3 -o pixman.tar.gz https://cairographics.org/releases/pixman-0.43.4.tar.gz
           rm -rf pixman-* && tar -xf pixman.tar.gz && cd pixman-*
+
+          set +e
           meson setup _build --cross-file=/tmp/android-cross.ini \
             --prefix="$PREFIX" --default-library=static \
-            -Dtests=disabled -Ddemos=disabled
-          ninja -C _build -j"$(nproc)" && ninja -C _build install
-          echo "[DONE] ALL DEPS"
+            -Dtests=disabled -Ddemos=disabled > /tmp/pixman-setup.log 2>&1
+          RC=$?
+          if [ $RC -ne 0 ]; then
+            echo "=== PIXMAN SETUP FAILED ($RC) ==="
+            grep -nE "ERROR:|error:" /tmp/pixman-setup.log || tail -n 40 /tmp/pixman-setup.log
+            exit $RC
+          fi
+
+          ninja -C _build -j"$(nproc)" > /tmp/pixman-ninja.log 2>&1
+          RC=$?
+          if [ $RC -ne 0 ]; then
+            echo "=== PIXMAN NINJA FAILED ($RC) ==="
+            grep -nE "FAILED:|error:" /tmp/pixman-ninja.log | tail -n 40 || tail -n 40 /tmp/pixman-ninja.log
+            exit $RC
+          fi
+          set -e
+
+          ninja -C _build install
 
       - name: Configure & Probe QEMU (aarch64-softmmu)
         run: |
@@ -177,11 +215,7 @@ jobs:
           set -e
 
           echo "CONFIGURE_EXIT_CODE=$RC"
-          tail -n 60 /tmp/qemu-configure.out || true
-          if [ -f /tmp/qemu-build/meson-logs/meson-log.txt ]; then
-            echo "=== MESON TAIL ==="
-            tail -n 60 /tmp/qemu-build/meson-logs/meson-log.txt || true
-          fi
+          grep -nE "ERROR:|error:|Dependency .* found: NO" /tmp/qemu-configure.out | tail -n 40 || tail -n 50 /tmp/qemu-configure.out
           exit $RC
 
       - name: Upload logs on failure
@@ -190,5 +224,10 @@ jobs:
         with:
           name: qemu-build-logs
           path: |
+            /tmp/glib-setup.log
+            /tmp/glib-ninja.log
+            /tmp/pixman-setup.log
+            /tmp/pixman-ninja.log
             /tmp/qemu-configure.out
+            /tmp/deps-src/glib-*/_build/meson-logs/meson-log.txt
             /tmp/qemu-build/meson-logs/meson-log.txt
