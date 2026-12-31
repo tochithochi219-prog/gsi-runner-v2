@@ -13,3 +13,177 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Install build tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y \
+            meson ninja-build pkg-config python3-pip python3-venv \
+            unzip curl cmake gettext bison flex file
+
+      - name: Setup Android NDK r26d
+        run: |
+          set -euo pipefail
+          curl -fsSL -o /tmp/ndk.zip https://dl.google.com/android/repository/android-ndk-r26d-linux.zip
+          unzip -q /tmp/ndk.zip -d /tmp/ndk
+          echo "ANDROID_NDK_ROOT=/tmp/ndk/android-ndk-r26d" >> "$GITHUB_ENV"
+
+      - name: Cross-build static deps
+        run: |
+          set -euo pipefail
+          TOOLCHAIN="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          SYSROOT="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/sysroot"
+          PREFIX="/tmp/android-prefix"
+          mkdir -p "$PREFIX" /tmp/deps-src /tmp/empty && cd /tmp/deps-src
+
+          export CC="$TOOLCHAIN/aarch64-linux-android26-clang"
+          export CXX="$TOOLCHAIN/aarch64-linux-android26-clang++"
+          export AR="$TOOLCHAIN/llvm-ar"
+          export RANLIB="$TOOLCHAIN/llvm-ranlib"
+          export STRIP="$TOOLCHAIN/llvm-strip"
+          export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig"
+          export PKG_CONFIG_LIBDIR="$PREFIX/lib/pkgconfig"
+
+          # zlib
+          curl -fSL --retry 3 -o zlib.tar.gz https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.gz
+          rm -rf zlib-1.3.1 && tar -xf zlib.tar.gz && cd zlib-1.3.1
+          CFLAGS="-fPIC" ./configure --prefix="$PREFIX" --static
+          make -j"$(nproc)" && make install && cd /tmp/deps-src
+
+          # libffi
+          curl -fSL --retry 3 -o libffi.tar.gz https://github.com/libffi/libffi/releases/download/v3.4.6/libffi-3.4.6.tar.gz
+          rm -rf libffi-3.4.6 && tar -xf libffi.tar.gz && cd libffi-3.4.6
+          CFLAGS="-fPIC" ./configure --host=aarch64-linux-android --prefix="$PREFIX" --enable-static --disable-shared --disable-docs
+          make -j"$(nproc)" && make install && cd /tmp/deps-src
+
+          # pcre2
+          curl -fSL --retry 3 -o pcre2.tar.gz https://github.com/PCRE2Project/pcre2/releases/download/pcre2-10.44/pcre2-10.44.tar.gz
+          rm -rf pcre2-10.44 && tar -xf pcre2.tar.gz && cd pcre2-10.44
+          CFLAGS="-fPIC" ./configure --host=aarch64-linux-android --prefix="$PREFIX" --enable-static --disable-shared --disable-jit
+          make -j"$(nproc)" && make install && cd /tmp/deps-src
+
+          # libiconv
+          curl -fSL --retry 3 -o libiconv.tar.gz https://ftp.gnu.org/pub/gnu/libiconv/libiconv-1.17.tar.gz
+          rm -rf libiconv-1.17 && tar -xf libiconv.tar.gz && cd libiconv-1.17
+          CFLAGS="-fPIC" ./configure --host=aarch64-linux-android --prefix="$PREFIX" --enable-static --disable-shared
+          make -j"$(nproc)" && make install && cd /tmp/deps-src
+
+          cat > /tmp/android-cross.ini <<EOF
+          [binaries]
+          c = '$CC'
+          cpp = '$CXX'
+          ar = '$AR'
+          strip = '$STRIP'
+          pkgconfig = 'pkg-config'
+
+          [built-in options]
+          c_args = ['-I$PREFIX/include', '-fPIC']
+          cpp_args = ['-I$PREFIX/include', '-fPIC']
+          c_link_args = ['-L$PREFIX/lib', '-liconv']
+          cpp_link_args = ['-L$PREFIX/lib', '-liconv']
+
+          [properties]
+          needs_exe_wrapper = true
+          sys_root = '$SYSROOT'
+
+          [host_machine]
+          system = 'android'
+          cpu_family = 'aarch64'
+          cpu = 'armv8-a'
+          endian = 'little'
+          EOF
+
+          # glib
+          curl -fSL --retry 3 -o glib.tar.xz https://download.gnome.org/sources/glib/2.82/glib-2.82.2.tar.xz
+          rm -rf glib-2.82.2 && tar -xf glib.tar.xz && cd glib-2.82.2
+          meson setup _build --cross-file=/tmp/android-cross.ini --prefix="$PREFIX" --default-library=static \
+            -Dtests=false -Dnls=disabled -Dlibmount=disabled -Dselinux=disabled -Dxattr=false -Dintrospection=disabled -Dgio_module_dir=/tmp/empty
+          ninja -C _build -j"$(nproc)" && ninja -C _build install && cd /tmp/deps-src
+
+          # pixman
+          curl -fSL --retry 3 -o pixman.tar.gz https://cairographics.org/releases/pixman-0.43.4.tar.gz
+          rm -rf pixman-0.43.4 && tar -xf pixman.tar.gz && cd pixman-0.43.4
+          meson setup _build --cross-file=/tmp/android-cross.ini --prefix="$PREFIX" --default-library=static \
+            -Dtests=disabled -Ddemos=disabled
+          ninja -C _build -j"$(nproc)" && ninja -C _build install
+
+      - name: Configure & Build QEMU (aarch64-softmmu)
+        run: |
+          set -euo pipefail
+          TOOLCHAIN="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          PREFIX="/tmp/android-prefix"
+
+          mkdir -p /tmp/bin
+          cat > /tmp/bin/aarch64-linux-android26-pkg-config <<EOF
+          #!/usr/bin/env bash
+          PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig" PKG_CONFIG_LIBDIR="$PREFIX/lib/pkgconfig" exec pkg-config "\$@"
+          EOF
+          chmod +x /tmp/bin/aarch64-linux-android26-pkg-config
+
+          export PATH="/tmp/bin:$TOOLCHAIN:$PATH"
+          export CC="$TOOLCHAIN/aarch64-linux-android26-clang"
+          export CXX="$TOOLCHAIN/aarch64-linux-android26-clang++"
+          export AR="$TOOLCHAIN/llvm-ar"
+          export RANLIB="$TOOLCHAIN/llvm-ranlib"
+          export STRIP="$TOOLCHAIN/llvm-strip"
+          export PKG_CONFIG="/tmp/bin/aarch64-linux-android26-pkg-config"
+          export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig"
+          export PKG_CONFIG_LIBDIR="$PREFIX/lib/pkgconfig"
+
+          rm -rf /tmp/qemu /tmp/qemu-build
+          git clone --depth 1 --branch v9.1.0 https://gitlab.com/qemu-project/qemu.git /tmp/qemu
+          mkdir -p /tmp/qemu-build && cd /tmp/qemu-build
+
+          set +e
+          /tmp/qemu/configure \
+            --target-list=aarch64-softmmu \
+            --cross-prefix=aarch64-linux-android26- \
+            --extra-cflags="-I$PREFIX/include -fPIC" \
+            --extra-ldflags="-L$PREFIX/lib -liconv -lm -llog" \
+            --disable-docs \
+            --disable-tools \
+            --disable-guest-agent \
+            --disable-plugins \
+            --disable-xen \
+            --disable-curl \
+            --disable-vnc \
+            --disable-sdl \
+            --disable-gtk \
+            --disable-curses \
+            --disable-libusb \
+            --disable-brlapi \
+            --disable-werror \
+            --enable-tcg > /tmp/qemu-configure.out 2>&1
+          RC=$?
+          set -e
+
+          if [ $RC -ne 0 ]; then
+            echo "=== CONFIGURE FAILED ($RC) ==="
+            tail -n 60 /tmp/qemu-configure.out || true
+            if [ -f /tmp/qemu-build/meson-logs/meson-log.txt ]; then
+              echo "=== MESON LOG TAIL ==="
+              tail -n 60 /tmp/qemu-build/meson-logs/meson-log.txt || true
+            fi
+            exit $RC
+          fi
+
+          ninja -C /tmp/qemu-build -j"$(nproc)" qemu-system-aarch64
+
+          mkdir -p /tmp/out/arm64-v8a
+          cp /tmp/qemu-build/qemu-system-aarch64 /tmp/out/arm64-v8a/
+          "$TOOLCHAIN/aarch64-linux-android26-clang" -shared -fPIC \
+            -Wl,--whole-archive "$PREFIX/lib/libglib-2.0.a" "$PREFIX/lib/libpixman-1.a" -Wl,--no-whole-archive \
+            -L"$PREFIX/lib" -liconv -lffi -lpcre2-8 -lz -lm -llog \
+            -o /tmp/out/arm64-v8a/libqemu.so
+          ls -lh /tmp/out/arm64-v8a/
+
+      - name: Upload logs & output
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: qemu-arm64-output
+          path: |
+            /tmp/out/arm64-v8a/*
+            /tmp/qemu-configure.out
+            /tmp/qemu-build/meson-logs/meson-log.txt
