@@ -2,6 +2,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.example.gsirunner">
 
+    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34" />
+
     <application
         android:label="GSI Runner v2"
         android:extractNativeLibs="true">
