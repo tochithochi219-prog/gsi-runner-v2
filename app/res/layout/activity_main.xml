@@ -1,35 +1,83 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:orientation="vertical"
     android:padding="16dp">
 
-    <EditText
-        android:id="@+id/ramInput"
+    <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:hint="RAM (MB) เช่น 1024"
-        android:inputType="number"
-        android:text="1024" />
+        android:orientation="vertical">
 
-    <Button
-        android:id="@+id/btnCheck"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:text="Check Environment" />
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="CPU Mode (QEMU TCG)"
+            android:textStyle="bold" />
 
-    <ScrollView
-        android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_weight="1"
-        android:layout_marginTop="12dp">
+        <RadioGroup
+            android:id="@+id/modeGroup"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:layout_marginTop="6dp">
+
+            <RadioButton
+                android:id="@+id/modeEco"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="ประหยัด" />
+
+            <RadioButton
+                android:id="@+id/modeBalanced"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:checked="true"
+                android:text="สมดุล" />
+
+            <RadioButton
+                android:id="@+id/modePerf"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="ประสิทธิภาพ" />
+        </RadioGroup>
+
+        <EditText
+            android:id="@+id/ramInput"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:hint="RAM (MB) เช่น 1024, 2048"
+            android:inputType="number"
+            android:text="1024" />
+
+        <Button
+            android:id="@+id/btnPickFile"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:text="เลือกไฟล์ (.img / .zip / .tar / .md5)" />
+
+        <Button
+            android:id="@+id/btnCheck"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="Check Environment" />
+
+        <Button
+            android:id="@+id/btnPrepareQemu"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="เตรียมคำสั่ง QEMU (Dry-Run)" />
 
         <TextView
             android:id="@+id/logView"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
             android:text="Ready..."
             android:textIsSelectable="true" />
-    </ScrollView>
-</LinearLayout>
+    </LinearLayout>
+</ScrollView>
