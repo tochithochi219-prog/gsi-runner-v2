@@ -1,219 +1,31 @@
-name: Build QEMU (arm64-v8a)
-
-on:
-  workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - ".github/workflows/build-qemu.yml"
-
-jobs:
-  qemu:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Install build tools
-        run: |
-          set -euo pipefail
-          sudo apt-get update
-          sudo apt-get install -y \
-            meson ninja-build pkg-config python3-pip python3-venv \
-            unzip curl cmake gettext bison flex \
-            file patchelf
-          command -v meson >/dev/null 2>&1 || pip3 install --break-system-packages meson
-          meson --version
-          ninja --version
-
-      - name: Setup Android NDK r26d
-        run: |
-          set -euo pipefail
-          curl -fsSL -o /tmp/ndk.zip https://dl.google.com/android/repository/android-ndk-r26d-linux.zip
-          unzip -q /tmp/ndk.zip -d /tmp/ndk
-          echo "ANDROID_NDK_ROOT=/tmp/ndk/android-ndk-r26d" >> "$GITHUB_ENV"
-
-      - name: Cross-build zlib, libffi, pcre2, libiconv
+- name: Configure & Probe QEMU (aarch64-softmmu)
         run: |
           set -euo pipefail
           TOOLCHAIN="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin"
           PREFIX="/tmp/android-prefix"
-          mkdir -p "$PREFIX" /tmp/deps-src && cd /tmp/deps-src
 
           export CC="$TOOLCHAIN/aarch64-linux-android26-clang"
           export CXX="$TOOLCHAIN/aarch64-linux-android26-clang++"
           export AR="$TOOLCHAIN/llvm-ar"
           export RANLIB="$TOOLCHAIN/llvm-ranlib"
           export STRIP="$TOOLCHAIN/llvm-strip"
-
-          fetch() {
-            local out="$1"
-            shift
-            for url in "$@"; do
-              echo "[FETCH] $out <- $url"
-              if curl -fSL --retry 3 --retry-delay 2 -o "$out" "$url"; then
-                if file "$out" | grep -qiE 'archive|compressed|tar|xz|gzip|bzip2'; then
-                  return 0
-                fi
-                rm -f "$out"
-              fi
-            done
-            return 1
-          }
-
-          fetch zlib.tar.gz \
-            https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.gz \
-            https://zlib.net/fossils/zlib-1.3.1.tar.gz
-          rm -rf zlib-1.3.1 && tar -xf zlib.tar.gz && cd zlib-1.3.1
-          CFLAGS="-fPIC" ./configure --prefix="$PREFIX" --static
-          make -j"$(nproc)" && make install
-          cd /tmp/deps-src
-
-          fetch libffi.tar.gz \
-            https://github.com/libffi/libffi/releases/download/v3.4.6/libffi-3.4.6.tar.gz
-          rm -rf libffi-3.4.6 && tar -xf libffi.tar.gz && cd libffi-3.4.6
-          CFLAGS="-fPIC" ./configure --host=aarch64-linux-android --prefix="$PREFIX" \
-            --enable-static --disable-shared --disable-docs
-          make -j"$(nproc)" && make install
-          cd /tmp/deps-src
-
-          fetch pcre2.tar.gz \
-            https://github.com/PCRE2Project/pcre2/releases/download/pcre2-10.44/pcre2-10.44.tar.gz \
-            https://github.com/PCRE2Project/pcre2/releases/download/pcre2-10.43/pcre2-10.43.tar.gz
-          rm -rf pcre2-* && tar -xf pcre2.tar.gz && cd pcre2-*
-          CFLAGS="-fPIC" ./configure --host=aarch64-linux-android --prefix="$PREFIX" \
-            --enable-static --disable-shared --disable-jit
-          make -j"$(nproc)" && make install
-          cd /tmp/deps-src
-
-          fetch libiconv.tar.gz \
-            https://ftp.gnu.org/pub/gnu/libiconv/libiconv-1.17.tar.gz
-          rm -rf libiconv-* && tar -xf libiconv.tar.gz && cd libiconv-*
-          CFLAGS="-fPIC" ./configure --host=aarch64-linux-android --prefix="$PREFIX" \
-            --enable-static --disable-shared
-          make -j"$(nproc)" && make install
-
-      - name: Cross-build glib
-        run: |
-          set -euo pipefail
-          TOOLCHAIN="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin"
-          SYSROOT="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/sysroot"
-          PREFIX="/tmp/android-prefix"
-          mkdir -p /tmp/deps-src /tmp/empty && cd /tmp/deps-src
-
-          export CC="$TOOLCHAIN/aarch64-linux-android26-clang"
-          export CXX="$TOOLCHAIN/aarch64-linux-android26-clang++"
-          export AR="$TOOLCHAIN/llvm-ar"
-          export STRIP="$TOOLCHAIN/llvm-strip"
           export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig"
           export PKG_CONFIG_LIBDIR="$PREFIX/lib/pkgconfig"
 
-          cat > /tmp/android-cross.ini <<EOF
-          [binaries]
-          c = '$CC'
-          cpp = '$CXX'
-          ar = '$AR'
-          strip = '$STRIP'
-          pkgconfig = 'pkg-config'
-
-          [built-in options]
-          c_args = ['-I$PREFIX/include', '-fPIC']
-          cpp_args = ['-I$PREFIX/include', '-fPIC']
-          c_link_args = ['-L$PREFIX/lib', '-liconv']
-          cpp_link_args = ['-L$PREFIX/lib', '-liconv']
-
-          [properties]
-          needs_exe_wrapper = true
-          sys_root = '$SYSROOT'
-
-          [host_machine]
-          system = 'android'
-          cpu_family = 'aarch64'
-          cpu = 'armv8-a'
-          endian = 'little'
+          cat > /usr/local/bin/aarch64-linux-android26-pkg-config <<EOF
+          #!/usr/bin/env bash
+          export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig"
+          export PKG_CONFIG_LIBDIR="$PREFIX/lib/pkgconfig"
+          exec pkg-config "\$@"
           EOF
-
-          curl -fSL --retry 3 -o glib.tar.xz https://download.gnome.org/sources/glib/2.82/glib-2.82.2.tar.xz
-          rm -rf glib-* && tar -xf glib.tar.xz && cd glib-*
-
-          set +e
-          meson setup _build --cross-file=/tmp/android-cross.ini \
-            --prefix="$PREFIX" --default-library=static \
-            -Dtests=false -Dnls=disabled -Dlibmount=disabled \
-            -Dselinux=disabled -Dxattr=false -Dintrospection=disabled \
-            -Dgio_module_dir=/tmp/empty > /tmp/glib-setup.log 2>&1
-          RC=$?
-          if [ $RC -ne 0 ]; then
-            echo "=== GLIB SETUP FAILED ($RC) ==="
-            grep -nE "ERROR:|error:|meson\.build:|Caused by" /tmp/glib-setup.log || tail -n 50 /tmp/glib-setup.log
-            exit $RC
-          fi
-
-          ninja -C _build -j"$(nproc)" > /tmp/glib-ninja.log 2>&1
-          RC=$?
-          if [ $RC -ne 0 ]; then
-            echo "=== GLIB NINJA FAILED ($RC) ==="
-            grep -nE "FAILED:|error:|undefined symbol|ld\.lld:" /tmp/glib-ninja.log | tail -n 60 || tail -n 60 /tmp/glib-ninja.log
-            exit $RC
-          fi
-          set -e
-
-          ninja -C _build install
-
-      - name: Cross-build pixman
-        run: |
-          set -euo pipefail
-          PREFIX="/tmp/android-prefix"
-          cd /tmp/deps-src
-
-          export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig"
-          export PKG_CONFIG_LIBDIR="$PREFIX/lib/pkgconfig"
-
-          curl -fSL --retry 3 -o pixman.tar.gz https://cairographics.org/releases/pixman-0.43.4.tar.gz
-          rm -rf pixman-* && tar -xf pixman.tar.gz && cd pixman-*
-
-          set +e
-          meson setup _build --cross-file=/tmp/android-cross.ini \
-            --prefix="$PREFIX" --default-library=static \
-            -Dtests=disabled -Ddemos=disabled > /tmp/pixman-setup.log 2>&1
-          RC=$?
-          if [ $RC -ne 0 ]; then
-            echo "=== PIXMAN SETUP FAILED ($RC) ==="
-            grep -nE "ERROR:|error:" /tmp/pixman-setup.log || tail -n 40 /tmp/pixman-setup.log
-            exit $RC
-          fi
-
-          ninja -C _build -j"$(nproc)" > /tmp/pixman-ninja.log 2>&1
-          RC=$?
-          if [ $RC -ne 0 ]; then
-            echo "=== PIXMAN NINJA FAILED ($RC) ==="
-            grep -nE "FAILED:|error:" /tmp/pixman-ninja.log | tail -n 40 || tail -n 40 /tmp/pixman-ninja.log
-            exit $RC
-          fi
-          set -e
-
-          ninja -C _build install
-
-      - name: Configure & Probe QEMU (aarch64-softmmu)
-        run: |
-          set -euo pipefail
-          TOOLCHAIN="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin"
-          PREFIX="/tmp/android-prefix"
-
-          export CC="$TOOLCHAIN/aarch64-linux-android26-clang"
-          export CXX="$TOOLCHAIN/aarch64-linux-android26-clang++"
-          export AR="$TOOLCHAIN/llvm-ar"
-          export RANLIB="$TOOLCHAIN/llvm-ranlib"
-          export STRIP="$TOOLCHAIN/llvm-strip"
-          export PKG_CONFIG="$(which pkg-config)"
-          export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig"
-          export PKG_CONFIG_LIBDIR="$PREFIX/lib/pkgconfig"
+          chmod +x /usr/local/bin/aarch64-linux-android26-pkg-config
 
           rm -rf /tmp/qemu /tmp/qemu-build
           git clone --depth 1 --branch v9.1.0 https://gitlab.com/qemu-project/qemu.git /tmp/qemu
           mkdir -p /tmp/qemu-build && cd /tmp/qemu-build
 
           set +e
+          PKG_CONFIG=/usr/local/bin/aarch64-linux-android26-pkg-config \
           /tmp/qemu/configure \
             --target-list=aarch64-softmmu \
             --cross-prefix=aarch64-linux-android26- \
@@ -228,25 +40,18 @@ jobs:
             --disable-vnc \
             --disable-sdl \
             --disable-gtk \
+            --disable-curses \
+            --disable-libusb \
+            --disable-brlapi \
             --disable-werror \
             --enable-tcg > /tmp/qemu-configure.out 2>&1
           RC=$?
           set -e
 
           echo "CONFIGURE_EXIT_CODE=$RC"
-          grep -nE "ERROR:|error:|Dependency .* found: NO" /tmp/qemu-configure.out | tail -n 40 || tail -n 60 /tmp/qemu-configure.out
+          tail -n 120 /tmp/qemu-configure.out || true
+          if [ -f /tmp/qemu-build/meson-logs/meson-log.txt ]; then
+            echo "=== MESON LOG TAIL ==="
+            tail -n 80 /tmp/qemu-build/meson-logs/meson-log.txt || true
+          fi
           exit $RC
-
-      - name: Upload logs on failure
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: qemu-build-logs
-          path: |
-            /tmp/glib-setup.log
-            /tmp/glib-ninja.log
-            /tmp/pixman-setup.log
-            /tmp/pixman-ninja.log
-            /tmp/qemu-configure.out
-            /tmp/deps-src/glib-*/_build/meson-logs/meson-log.txt
-            /tmp/qemu-build/meson-logs/meson-log.txt
