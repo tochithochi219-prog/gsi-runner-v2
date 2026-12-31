@@ -1,45 +1,15 @@
-- name: Configure & Build QEMU (aarch64-softmmu)
-        run: |
-          set -euo pipefail
-          TOOLCHAIN="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin"
-          PREFIX="/tmp/android-prefix"
+name: Build QEMU (arm64-v8a)
 
-          export CC="$TOOLCHAIN/aarch64-linux-android26-clang"
-          export CXX="$TOOLCHAIN/aarch64-linux-android26-clang++"
-          export AR="$TOOLCHAIN/llvm-ar"
-          export RANLIB="$TOOLCHAIN/llvm-ranlib"
-          export STRIP="$TOOLCHAIN/llvm-strip"
-          export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig"
-          export PKG_CONFIG_LIBDIR="$PREFIX/lib/pkgconfig"
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/build-qemu.yml"
 
-          rm -rf /tmp/qemu /tmp/qemu-build
-          git clone --depth 1 --branch v9.1.0 https://gitlab.com/qemu-project/qemu.git /tmp/qemu
-          mkdir -p /tmp/qemu-build && cd /tmp/qemu-build
-
-          set +e
-          /tmp/qemu/configure \
-            --target-list=aarch64-softmmu \
-            --cross-prefix=aarch64-linux-android26- \
-            --extra-cflags="-I$PREFIX/include -fPIC" \
-            --extra-ldflags="-L$PREFIX/lib -liconv -lm -llog" \
-            --disable-docs \
-            --disable-tools \
-            --disable-guest-agent \
-            --disable-plugins \
-            --disable-xen \
-            --disable-curl \
-            --disable-vnc \
-            --disable-sdl \
-            --disable-gtk \
-            --disable-curses \
-            --disable-libusb \
-            --disable-brlapi \
-            --disable-werror \
-            --enable-tcg > /tmp/qemu-configure.out 2>&1
-          RC=$?
-          set -e
-
-          if [ $RC -ne 0 ]; then
-            grep -nE "ERROR:|unknown option|Pkg-config|Dependency" /tmp/qemu-configure.out | tail -n 30 || true
-            exit $RC
-          fi
+jobs:
+  qemu:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
