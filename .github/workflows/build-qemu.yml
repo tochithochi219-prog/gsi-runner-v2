@@ -45,25 +45,21 @@ jobs:
           export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig"
           export PKG_CONFIG_LIBDIR="$PREFIX/lib/pkgconfig"
 
-          # zlib
           curl -fSL --retry 3 -o zlib.tar.gz https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.gz
           rm -rf zlib-1.3.1 && tar -xf zlib.tar.gz && cd zlib-1.3.1
           CFLAGS="-fPIC" ./configure --prefix="$PREFIX" --static
           make -j"$(nproc)" && make install && cd /tmp/deps-src
 
-          # libffi
           curl -fSL --retry 3 -o libffi.tar.gz https://github.com/libffi/libffi/releases/download/v3.4.6/libffi-3.4.6.tar.gz
           rm -rf libffi-3.4.6 && tar -xf libffi.tar.gz && cd libffi-3.4.6
           CFLAGS="-fPIC" ./configure --host=aarch64-linux-android --prefix="$PREFIX" --enable-static --disable-shared --disable-docs
           make -j"$(nproc)" && make install && cd /tmp/deps-src
 
-          # pcre2
           curl -fSL --retry 3 -o pcre2.tar.gz https://github.com/PCRE2Project/pcre2/releases/download/pcre2-10.44/pcre2-10.44.tar.gz
           rm -rf pcre2-10.44 && tar -xf pcre2.tar.gz && cd pcre2-10.44
           CFLAGS="-fPIC" ./configure --host=aarch64-linux-android --prefix="$PREFIX" --enable-static --disable-shared --disable-jit
           make -j"$(nproc)" && make install && cd /tmp/deps-src
 
-          # libiconv
           curl -fSL --retry 3 -o libiconv.tar.gz https://ftp.gnu.org/pub/gnu/libiconv/libiconv-1.17.tar.gz
           rm -rf libiconv-1.17 && tar -xf libiconv.tar.gz && cd libiconv-1.17
           CFLAGS="-fPIC" ./configure --host=aarch64-linux-android --prefix="$PREFIX" --enable-static --disable-shared
@@ -94,14 +90,12 @@ jobs:
           endian = 'little'
           EOF
 
-          # glib
           curl -fSL --retry 3 -o glib.tar.xz https://download.gnome.org/sources/glib/2.82/glib-2.82.2.tar.xz
           rm -rf glib-2.82.2 && tar -xf glib.tar.xz && cd glib-2.82.2
           meson setup _build --cross-file=/tmp/android-cross.ini --prefix="$PREFIX" --default-library=static \
             -Dtests=false -Dnls=disabled -Dlibmount=disabled -Dselinux=disabled -Dxattr=false -Dintrospection=disabled -Dgio_module_dir=/tmp/empty
           ninja -C _build -j"$(nproc)" && ninja -C _build install && cd /tmp/deps-src
 
-          # pixman
           curl -fSL --retry 3 -o pixman.tar.gz https://cairographics.org/releases/pixman-0.43.4.tar.gz
           rm -rf pixman-0.43.4 && tar -xf pixman.tar.gz && cd pixman-0.43.4
           meson setup _build --cross-file=/tmp/android-cross.ini --prefix="$PREFIX" --default-library=static \
@@ -115,17 +109,21 @@ jobs:
           PREFIX="/tmp/android-prefix"
 
           mkdir -p /tmp/bin
+          for tool in nm ar ranlib strip objdump readelf objcopy; do
+            ln -sf "$TOOLCHAIN/llvm-$tool" "/tmp/bin/aarch64-linux-android26-$tool"
+          done
           cat > /tmp/bin/aarch64-linux-android26-pkg-config <<EOF
           #!/usr/bin/env bash
           PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig" PKG_CONFIG_LIBDIR="$PREFIX/lib/pkgconfig" exec pkg-config "\$@"
           EOF
-          chmod +x /tmp/bin/aarch64-linux-android26-pkg-config
+          chmod +x /tmp/bin/aarch64-linux-android26-*
 
           export PATH="/tmp/bin:$TOOLCHAIN:$PATH"
           export CC="$TOOLCHAIN/aarch64-linux-android26-clang"
           export CXX="$TOOLCHAIN/aarch64-linux-android26-clang++"
           export AR="$TOOLCHAIN/llvm-ar"
           export RANLIB="$TOOLCHAIN/llvm-ranlib"
+          export NM="$TOOLCHAIN/llvm-nm"
           export STRIP="$TOOLCHAIN/llvm-strip"
           export PKG_CONFIG="/tmp/bin/aarch64-linux-android26-pkg-config"
           export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig"
