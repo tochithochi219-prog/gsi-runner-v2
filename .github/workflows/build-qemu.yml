@@ -15,45 +15,63 @@ jobs:
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y \
-            ninja-build pkg-config python3-pip unzip curl \
+            ninja-build pkg-config python3-pip python3-venv unzip curl \
             libglib2.0-dev libpixman-1-dev zlib1g-dev \
             file patchelf
 
-      - name: Setup Android NDK
+      - name: Setup Android NDK r26d
         run: |
           set -euo pipefail
           curl -fsSL -o /tmp/ndk.zip https://dl.google.com/android/repository/android-ndk-r26d-linux.zip
           unzip -q /tmp/ndk.zip -d /tmp/ndk
-          NDK_ROOT="/tmp/ndk/android-ndk-r26d"
-          echo "ANDROID_NDK_ROOT=$NDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=/tmp/ndk/android-ndk-r26d" >> "$GITHUB_ENV"
 
-      - name: Probe NDK toolchain & try QEMU configure
+      - name: Configure & Probe QEMU (aarch64-softmmu)
         run: |
           set -euo pipefail
           TOOLCHAIN="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          SYSROOT="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/sysroot"
+
           export CC="$TOOLCHAIN/aarch64-linux-android26-clang"
           export CXX="$TOOLCHAIN/aarch64-linux-android26-clang++"
           export AR="$TOOLCHAIN/llvm-ar"
           export RANLIB="$TOOLCHAIN/llvm-ranlib"
           export STRIP="$TOOLCHAIN/llvm-strip"
-
-          "$CC" --version
-          file "$CC"
+          export CFLAGS="--sysroot=$SYSROOT -D__ANDROID_API__=26 -fPIC"
+          export LDFLAGS="--sysroot=$SYSROOT"
 
           git clone --depth 1 --branch v9.1.0 https://gitlab.com/qemu-project/qemu.git /tmp/qemu
           mkdir -p /tmp/qemu-build && cd /tmp/qemu-build
 
+          set +e
           /tmp/qemu/configure \
             --target-list=aarch64-softmmu \
             --cross-prefix=aarch64-linux-android26- \
             --disable-docs \
             --disable-tools \
             --disable-guest-agent \
-            --enable-tcg || true
+            --disable-plugins \
+            --disable-werror \
+            --enable-tcg > /tmp/qemu-configure.out 2>&1
+          RC=$?
+          set -e
 
-      - name: Upload probe logs
-        if: always()
+          echo "CONFIGURE_EXIT_CODE=$RC"
+          echo "=== CONFIGURE TAIL ==="
+          tail -n 60 /tmp/qemu-configure.out || true
+
+          if [ -f /tmp/qemu-build/meson-logs/meson-log.txt ]; then
+            echo "=== MESON LOG TAIL ==="
+            tail -n 80 /tmp/qemu-build/meson-logs/meson-log.txt || true
+          fi
+
+          exit $RC
+
+      - name: Upload logs on failure
+        if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: qemu-probe-logs
-          path: /tmp/qemu-build/meson-logs/meson-log.txt
+          name: qemu-build-logs
+          path: |
+            /tmp/qemu-configure.out
+            /tmp/qemu-build/meson-logs/meson-log.txt
