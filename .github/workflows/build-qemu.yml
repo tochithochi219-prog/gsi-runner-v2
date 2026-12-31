@@ -208,27 +208,35 @@ jobs:
           export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig"
           export PKG_CONFIG_LIBDIR="$PREFIX/lib/pkgconfig"
 
+          cat > /tmp/qemu-native.ini <<EOF
+          [binaries]
+          pkgconfig = 'pkg-config'
+          EOF
+
           rm -rf /tmp/qemu /tmp/qemu-build
           git clone --depth 1 --branch v9.1.0 https://gitlab.com/qemu-project/qemu.git /tmp/qemu
           mkdir -p /tmp/qemu-build && cd /tmp/qemu-build
 
           set +e
+          PKG_CONFIG="$(which pkg-config)" \
           /tmp/qemu/configure \
             --target-list=aarch64-softmmu \
             --cross-prefix=aarch64-linux-android26- \
+            --meson-native-file=/tmp/qemu-native.ini \
             --extra-cflags="-I$PREFIX/include -fPIC" \
             --extra-ldflags="-L$PREFIX/lib -liconv" \
             --disable-docs \
             --disable-tools \
             --disable-guest-agent \
             --disable-plugins \
+            --disable-xen \
             --disable-werror \
             --enable-tcg > /tmp/qemu-configure.out 2>&1
           RC=$?
           set -e
 
           echo "CONFIGURE_EXIT_CODE=$RC"
-          grep -nE "ERROR:|error:|Dependency .* found: NO" /tmp/qemu-configure.out | tail -n 40 || tail -n 50 /tmp/qemu-configure.out
+          grep -nE "ERROR:|error:|Dependency .* found: NO" /tmp/qemu-configure.out | tail -n 40 || tail -n 60 /tmp/qemu-configure.out
           exit $RC
 
       - name: Upload logs on failure
