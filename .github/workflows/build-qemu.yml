@@ -145,7 +145,7 @@ jobs:
           RC=$?
           if [ $RC -ne 0 ]; then
             echo "=== GLIB SETUP FAILED ($RC) ==="
-            grep -nE "ERROR:|error:|meson\.build:|Caused by" /tmp/glib-setup.log || tail -n 50 /tmp/glib-setup.log
+            tail -n 60 /tmp/glib-setup.log
             exit $RC
           fi
 
@@ -153,7 +153,7 @@ jobs:
           RC=$?
           if [ $RC -ne 0 ]; then
             echo "=== GLIB NINJA FAILED ($RC) ==="
-            grep -nE "FAILED:|error:|undefined symbol|ld\.lld:" /tmp/glib-ninja.log | tail -n 60 || tail -n 60 /tmp/glib-ninja.log
+            tail -n 60 /tmp/glib-ninja.log
             exit $RC
           fi
           set -e
@@ -179,7 +179,7 @@ jobs:
           RC=$?
           if [ $RC -ne 0 ]; then
             echo "=== PIXMAN SETUP FAILED ($RC) ==="
-            grep -nE "ERROR:|error:" /tmp/pixman-setup.log || tail -n 40 /tmp/pixman-setup.log
+            tail -n 50 /tmp/pixman-setup.log
             exit $RC
           fi
 
@@ -187,14 +187,14 @@ jobs:
           RC=$?
           if [ $RC -ne 0 ]; then
             echo "=== PIXMAN NINJA FAILED ($RC) ==="
-            grep -nE "FAILED:|error:" /tmp/pixman-ninja.log | tail -n 40 || tail -n 40 /tmp/pixman-ninja.log
+            tail -n 50 /tmp/pixman-ninja.log
             exit $RC
           fi
           set -e
 
           ninja -C _build install
 
-      - name: Configure & Probe QEMU (aarch64-softmmu)
+      - name: Configure & Build QEMU (aarch64-softmmu)
         run: |
           set -euo pipefail
           TOOLCHAIN="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin"
@@ -208,13 +208,11 @@ jobs:
           export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig"
           export PKG_CONFIG_LIBDIR="$PREFIX/lib/pkgconfig"
 
-          cat > /usr/local/bin/aarch64-linux-android26-pkg-config <<EOF
+          sudo tee /usr/local/bin/aarch64-linux-android26-pkg-config >/dev/null <<EOF
           #!/usr/bin/env bash
-          export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig"
-          export PKG_CONFIG_LIBDIR="$PREFIX/lib/pkgconfig"
-          exec pkg-config "\$@"
+          PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig" PKG_CONFIG_LIBDIR="$PREFIX/lib/pkgconfig" exec pkg-config "\$@"
           EOF
-          chmod +x /usr/local/bin/aarch64-linux-android26-pkg-config
+          sudo chmod +x /usr/local/bin/aarch64-linux-android26-pkg-config
 
           rm -rf /tmp/qemu /tmp/qemu-build
           git clone --depth 1 --branch v9.1.0 https://gitlab.com/qemu-project/qemu.git /tmp/qemu
@@ -226,7 +224,7 @@ jobs:
             --target-list=aarch64-softmmu \
             --cross-prefix=aarch64-linux-android26- \
             --extra-cflags="-I$PREFIX/include -fPIC" \
-            --extra-ldflags="-L$PREFIX/lib -liconv" \
+            --extra-ldflags="-L$PREFIX/lib -liconv -lm -llog" \
             --disable-docs \
             --disable-tools \
             --disable-guest-agent \
@@ -240,28 +238,43 @@ jobs:
             --disable-libusb \
             --disable-brlapi \
             --disable-werror \
-            --enable-tcg > /tmp/qemu-configure.out 2>&1
-          RC=$?
+            --enable-tcg 2>&1 | tee /tmp/qemu-configure.out | tail -n 100
+          RC=${PIPESTATUS[0]}
           set -e
 
-          echo "CONFIGURE_EXIT_CODE=$RC"
-          tail -n 120 /tmp/qemu-configure.out || true
-          if [ -f /tmp/qemu-build/meson-logs/meson-log.txt ]; then
-            echo "=== MESON LOG TAIL ==="
-            tail -n 80 /tmp/qemu-build/meson-logs/meson-log.txt || true
+          if [ $RC -ne 0 ]; then
+            echo "=== CONFIGURE FAILED ($RC) ==="
+            if [ -f /tmp/qemu-build/meson-logs/meson-log.txt ]; then
+              tail -n 80 /tmp/qemu-build/meson-logs/meson-log.txt || true
+            fi
+            exit $RC
           fi
-          exit $RC
 
-      - name: Upload logs on failure
-        if: failure()
+          ninja -C /tmp/qemu-build -j"$(nproc)" qemu-system-aarch64 > /tmp/qemu-ninja.log 2>&1 || {
+            echo "=== QEMU NINJA FAILED ==="
+            tail -n 100 /tmp/qemu-ninja.log || true
+            exit 1
+          }
+
+          mkdir -p /tmp/out/arm64-v8a
+          cp /tmp/qemu-build/qemu-system-aarch64 /tmp/out/arm64-v8a/ || true
+          "$TOOLCHAIN/aarch64-linux-android26-clang" -shared -fPIC \
+            -Wl,--whole-archive "$PREFIX/lib/libglib-2.0.a" "$PREFIX/lib/libpixman-1.a" -Wl,--no-whole-archive \
+            -L"$PREFIX/lib" -liconv -lffi -lpcre2-8 -lz -lm -llog \
+            -o /tmp/out/arm64-v8a/libqemu.so || true
+          ls -lh /tmp/out/arm64-v8a/
+
+      - name: Upload artifacts & logs
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: qemu-build-logs
+          name: qemu-arm64-output
           path: |
+            /tmp/out/arm64-v8a/*
             /tmp/glib-setup.log
             /tmp/glib-ninja.log
             /tmp/pixman-setup.log
             /tmp/pixman-ninja.log
             /tmp/qemu-configure.out
-            /tmp/deps-src/glib-*/_build/meson-logs/meson-log.txt
+            /tmp/qemu-ninja.log
             /tmp/qemu-build/meson-logs/meson-log.txt
