@@ -1,7 +1,11 @@
 name: Build QEMU (arm64-v8a)
 
-on:ฟ
+on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/build-qemu.yml"
 
 jobs:
   qemu:
@@ -29,7 +33,7 @@ jobs:
           unzip -q /tmp/ndk.zip -d /tmp/ndk
           echo "ANDROID_NDK_ROOT=/tmp/ndk/android-ndk-r26d" >> "$GITHUB_ENV"
 
-      - name: Cross-build zlib, libffi, pcre2
+      - name: Cross-build zlib, libffi, pcre2, libiconv
         run: |
           set -euo pipefail
           TOOLCHAIN="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin"
@@ -43,7 +47,8 @@ jobs:
           export STRIP="$TOOLCHAIN/llvm-strip"
 
           fetch() {
-            local out="$1"; shift
+            local out="$1"
+            shift
             for url in "$@"; do
               echo "[FETCH] $out <- $url"
               if curl -fSL --retry 3 --retry-delay 2 -o "$out" "$url"; then
@@ -79,6 +84,14 @@ jobs:
           CFLAGS="-fPIC" ./configure --host=aarch64-linux-android --prefix="$PREFIX" \
             --enable-static --disable-shared --disable-jit
           make -j"$(nproc)" && make install
+          cd /tmp/deps-src
+
+          fetch libiconv.tar.gz \
+            https://ftp.gnu.org/pub/gnu/libiconv/libiconv-1.17.tar.gz
+          rm -rf libiconv-* && tar -xf libiconv.tar.gz && cd libiconv-*
+          CFLAGS="-fPIC" ./configure --host=aarch64-linux-android --prefix="$PREFIX" \
+            --enable-static --disable-shared
+          make -j"$(nproc)" && make install
 
       - name: Cross-build glib
         run: |
@@ -106,8 +119,8 @@ jobs:
           [built-in options]
           c_args = ['-I$PREFIX/include', '-fPIC']
           cpp_args = ['-I$PREFIX/include', '-fPIC']
-          c_link_args = ['-L$PREFIX/lib']
-          cpp_link_args = ['-L$PREFIX/lib']
+          c_link_args = ['-L$PREFIX/lib', '-liconv']
+          cpp_link_args = ['-L$PREFIX/lib', '-liconv']
 
           [properties]
           needs_exe_wrapper = true
@@ -128,6 +141,7 @@ jobs:
             --prefix="$PREFIX" --default-library=static \
             -Dtests=false -Dnls=disabled -Dlibmount=disabled \
             -Dselinux=disabled -Dxattr=false -Dintrospection=disabled \
+            -Diconv=external \
             -Dgio_module_dir=/tmp/empty > /tmp/glib-setup.log 2>&1
           RC=$?
           if [ $RC -ne 0 ]; then
@@ -204,7 +218,7 @@ jobs:
             --target-list=aarch64-softmmu \
             --cross-prefix=aarch64-linux-android26- \
             --extra-cflags="-I$PREFIX/include -fPIC" \
-            --extra-ldflags="-L$PREFIX/lib" \
+            --extra-ldflags="-L$PREFIX/lib -liconv" \
             --disable-docs \
             --disable-tools \
             --disable-guest-agent \
