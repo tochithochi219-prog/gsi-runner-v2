@@ -29,7 +29,7 @@ jobs:
           unzip -q /tmp/ndk.zip -d /tmp/ndk
           echo "ANDROID_NDK_ROOT=/tmp/ndk/android-ndk-r26d" >> "$GITHUB_ENV"
 
-      - name: Cross-build deps (zlib, libffi, glib, pixman)
+      - name: Cross-build deps (zlib, libffi, pcre2, glib, pixman)
         run: |
           set -euo pipefail
           trap 'echo "=== FAILED AT LINE $LINENO: $BASH_COMMAND ==="' ERR
@@ -43,6 +43,8 @@ jobs:
           export AR="$TOOLCHAIN/llvm-ar"
           export RANLIB="$TOOLCHAIN/llvm-ranlib"
           export STRIP="$TOOLCHAIN/llvm-strip"
+          export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig"
+          export PKG_CONFIG_LIBDIR="$PREFIX/lib/pkgconfig"
 
           fetch() {
             local out="$1"; shift
@@ -104,31 +106,40 @@ jobs:
           make -j"$(nproc)" && make install
           cd /tmp/deps-src
 
-          # 3. glib
+          # 3. pcre2
+          echo "[STAGE] pcre2"
+          fetch pcre2.tar.gz \
+            https://github.com/PCRE2Project/pcre2/releases/download/pcre2-10.44/pcre2-10.44.tar.gz \
+            https://github.com/PCRE2Project/pcre2/releases/download/pcre2-10.43/pcre2-10.43.tar.gz
+          rm -rf pcre2-* && tar -xf pcre2.tar.gz && cd pcre2-*
+          CFLAGS="-fPIC" ./configure --host=aarch64-linux-android --prefix="$PREFIX" \
+            --enable-static --disable-shared --disable-jit
+          make -j"$(nproc)" && make install
+          cd /tmp/deps-src
+
+          # 4. glib
           echo "[STAGE] glib"
           fetch glib.tar.xz \
             https://download.gnome.org/sources/glib/2.82/glib-2.82.2.tar.xz \
             https://download.gnome.org/sources/glib/2.80/glib-2.80.4.tar.xz
           rm -rf glib-* && tar -xf glib.tar.xz && cd glib-*
-          PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig" \
-            meson setup _build --cross-file=/tmp/android-cross.ini \
-              --prefix="$PREFIX" --default-library=static \
-              -Dtests=false -Dnls=disabled -Dlibmount=disabled \
-              -Dselinux=disabled -Dxattr=false -Dgio_module_dir=/tmp/empty \
-              -Dinternal_pcre=true
+          meson setup _build --cross-file=/tmp/android-cross.ini \
+            --prefix="$PREFIX" --default-library=static \
+            -Dtests=false -Dnls=disabled -Dlibmount=disabled \
+            -Dselinux=disabled -Dxattr=false -Dintrospection=disabled \
+            -Dgio_module_dir=/tmp/empty
           ninja -C _build -j"$(nproc)" && ninja -C _build install
           cd /tmp/deps-src
 
-          # 4. pixman
+          # 5. pixman
           echo "[STAGE] pixman"
           fetch pixman.tar.gz \
             https://cairographics.org/releases/pixman-0.43.4.tar.gz \
             https://gitlab.freedesktop.org/pixman/pixman/-/archive/pixman-0.43.4/pixman-pixman-0.43.4.tar.gz
           rm -rf pixman-* && tar -xf pixman.tar.gz && cd pixman-*
-          PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig" \
-            meson setup _build --cross-file=/tmp/android-cross.ini \
-              --prefix="$PREFIX" --default-library=static \
-              -Dtests=disabled -Ddemos=disabled
+          meson setup _build --cross-file=/tmp/android-cross.ini \
+            --prefix="$PREFIX" --default-library=static \
+            -Dtests=disabled -Ddemos=disabled
           ninja -C _build -j"$(nproc)" && ninja -C _build install
           echo "[DONE] ALL DEPS"
 
@@ -144,6 +155,7 @@ jobs:
           export RANLIB="$TOOLCHAIN/llvm-ranlib"
           export STRIP="$TOOLCHAIN/llvm-strip"
           export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig"
+          export PKG_CONFIG_LIBDIR="$PREFIX/lib/pkgconfig"
 
           rm -rf /tmp/qemu /tmp/qemu-build
           git clone --depth 1 --branch v9.1.0 https://gitlab.com/qemu-project/qemu.git /tmp/qemu
