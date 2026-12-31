@@ -1,6 +1,6 @@
 name: Build QEMU (arm64-v8a)
 
-on:
+on:ฟ
   workflow_dispatch:
 
 jobs:
