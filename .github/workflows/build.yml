@@ -34,10 +34,60 @@ jobs:
           cp "$QEMU_PATH" app/src/main/assets/qemu-system-aarch64
           ls -lh app/src/main/jniLibs/arm64-v8a/ app/src/main/assets/
 
-      - name: Build APK
+      - name: Build and inject APK
         run: |
+          set -e
           chmod +x ./build.sh
           ./build.sh
+
+          APK_FILE=$(find . -name "gsi-runner-v2.apk" -type f | head -n 1)
+          test -n "$APK_FILE"
+          APK_DIR=$(dirname "$APK_FILE")
+
+          python3 - "$APK_FILE" /tmp/qemu-dl/libqemu.so /tmp/qemu-dl/qemu-system-aarch64 <<'PY'
+          import sys, zipfile, shutil, os
+
+          apk_path, lib_src, qemu_src = sys.argv[1:4]
+          tmp_apk = apk_path + ".tmp"
+
+          with zipfile.ZipFile(apk_path, "r") as zin, zipfile.ZipFile(tmp_apk, "w", compression=zipfile.ZIP_STORED) as zout:
+              for item in zin.infolist():
+                  if item.filename.startswith("META-INF/"):
+                      continue
+                  if item.filename in ("lib/arm64-v8a/libqemu.so", "assets/qemu-system-aarch64"):
+                      continue
+                  zout.writestr(item, zin.read(item.filename))
+
+              zout.write(lib_src, "lib/arm64-v8a/libqemu.so")
+              zout.write(qemu_src, "assets/qemu-system-aarch64")
+
+          shutil.move(tmp_apk, apk_path)
+          PY
+
+          if [ ! -f "$HOME/.android/debug.keystore" ]; then
+            mkdir -p "$HOME/.android"
+            keytool -genkeypair -v -keystore "$HOME/.android/debug.keystore" \
+              -storepass android -alias androiddebugkey -keypass android \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
+          UNSIGNED_APK="$APK_DIR/unsigned-injected.apk"
+          cp "$APK_FILE" "$UNSIGNED_APK"
+
+          if command -v apksigner >/dev/null 2>&1; then
+            apksigner sign --ks "$HOME/.android/debug.keystore" \
+              --ks-pass pass:android --key-pass pass:android \
+              --out "$APK_FILE" "$UNSIGNED_APK"
+          else
+            jarsigner -keystore "$HOME/.android/debug.keystore" \
+              -storepass android -keypass android \
+              "$UNSIGNED_APK" androiddebugkey
+            mv "$UNSIGNED_APK" "$APK_FILE"
+          fi
+
+          rm -f "$UNSIGNED_APK"
+          ls -lh "$APK_FILE"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
