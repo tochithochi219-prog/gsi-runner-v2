@@ -45,21 +45,32 @@ jobs:
           APK_DIR=$(dirname "$APK_FILE")
 
           python3 - "$APK_FILE" /tmp/qemu-dl/libqemu.so /tmp/qemu-dl/qemu-system-aarch64 <<'PY'
-          import sys, zipfile, shutil, os
+          import sys, zipfile, shutil
 
           apk_path, lib_src, qemu_src = sys.argv[1:4]
           tmp_apk = apk_path + ".tmp"
 
-          with zipfile.ZipFile(apk_path, "r") as zin, zipfile.ZipFile(tmp_apk, "w", compression=zipfile.ZIP_STORED) as zout:
+          with zipfile.ZipFile(apk_path, "r") as zin, zipfile.ZipFile(tmp_apk, "w") as zout:
               for item in zin.infolist():
                   if item.filename.startswith("META-INF/"):
                       continue
                   if item.filename in ("lib/arm64-v8a/libqemu.so", "assets/qemu-system-aarch64"):
                       continue
-                  zout.writestr(item, zin.read(item.filename))
+                  data = zin.read(item.filename)
+                  info = zipfile.ZipInfo(item.filename, date_time=item.date_time)
+                  info.compress_type = item.compress_type
+                  info.external_attr = item.external_attr
+                  zout.writestr(info, data)
 
-              zout.write(lib_src, "lib/arm64-v8a/libqemu.so")
-              zout.write(qemu_src, "assets/qemu-system-aarch64")
+              for src, dst in [
+                  (lib_src, "lib/arm64-v8a/libqemu.so"),
+                  (qemu_src, "assets/qemu-system-aarch64"),
+              ]:
+                  info = zipfile.ZipInfo(dst)
+                  info.compress_type = zipfile.ZIP_STORED
+                  info.external_attr = 0o644 << 16
+                  with open(src, "rb") as f:
+                      zout.writestr(info, f.read())
 
           shutil.move(tmp_apk, apk_path)
           PY
@@ -72,21 +83,42 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
           fi
 
-          UNSIGNED_APK="$APK_DIR/unsigned-injected.apk"
-          cp "$APK_FILE" "$UNSIGNED_APK"
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          ZIPALIGN=$(find "$SDK_ROOT" /opt -name "zipalign" -type f 2>/dev/null | sort -V | tail -n 1 || true)
+          APKSIGNER=$(find "$SDK_ROOT" /opt -name "apksigner" -type f 2>/dev/null | sort -V | tail -n 1 || true)
+          echo "ZIPALIGN=${ZIPALIGN:-MISSING}"
+          echo "APKSIGNER=${APKSIGNER:-MISSING}"
 
-          if command -v apksigner >/dev/null 2>&1; then
-            apksigner sign --ks "$HOME/.android/debug.keystore" \
-              --ks-pass pass:android --key-pass pass:android \
-              --out "$APK_FILE" "$UNSIGNED_APK"
+          ALIGNED_APK="$APK_DIR/aligned-injected.apk"
+          if [ -n "$ZIPALIGN" ]; then
+            "$ZIPALIGN" -p -f 4 "$APK_FILE" "$ALIGNED_APK" || cp "$APK_FILE" "$ALIGNED_APK"
           else
-            jarsigner -keystore "$HOME/.android/debug.keystore" \
-              -storepass android -keypass android \
-              "$UNSIGNED_APK" androiddebugkey
-            mv "$UNSIGNED_APK" "$APK_FILE"
+            cp "$APK_FILE" "$ALIGNED_APK"
           fi
 
-          rm -f "$UNSIGNED_APK"
+          SIGNED_APK="$APK_DIR/signed-injected.apk"
+          if [ -n "$APKSIGNER" ]; then
+            "$APKSIGNER" sign \
+              --ks "$HOME/.android/debug.keystore" \
+              --ks-pass pass:android \
+              --key-pass pass:android \
+              --v1-signing-enabled true \
+              --v2-signing-enabled true \
+              --v3-signing-enabled true \
+              --out "$SIGNED_APK" \
+              "$ALIGNED_APK"
+            "$APKSIGNER" verify --verbose "$SIGNED_APK"
+            mv "$SIGNED_APK" "$APK_FILE"
+          else
+            echo "WARNING: apksigner not found; falling back to jarsigner"
+            jarsigner -keystore "$HOME/.android/debug.keystore" \
+              -storepass android -keypass android \
+              -sigalg SHA256withRSA -digestalg SHA-256 \
+              "$ALIGNED_APK" androiddebugkey
+            mv "$ALIGNED_APK" "$APK_FILE"
+          fi
+
+          rm -f "$ALIGNED_APK" "$SIGNED_APK"
           ls -lh "$APK_FILE"
 
       - name: Upload APK
