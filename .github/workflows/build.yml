@@ -17,12 +17,6 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup JDK 17
-        uses: actions/setup-jdk@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-
       - name: Install Android SDK packages
         run: |
           sdkmanager --version || true
